@@ -51,7 +51,7 @@ mixin RefreshTokenMixin<TokenType extends IBOAuth2Token> {
     try {
       if (apiConfig.checkNetwork != null &&
           !await apiConfig.checkNetwork!.isConnected) {
-        return checkNetworkStatus<T, E>(errorFromJson: errorFromJson);
+        return await checkNetworkStatus<T, E>(errorFromJson: errorFromJson);
       }
       return await call();
     } catch (e) {
@@ -67,7 +67,9 @@ mixin RefreshTokenMixin<TokenType extends IBOAuth2Token> {
     try {
       if (apiConfig.checkNetwork != null &&
           !await apiConfig.checkNetwork!.isConnected) {
-        return checkNetworkStatus<List<T>, E>(errorFromJson: errorFromJson);
+        return await checkNetworkStatus<List<T>, E>(
+          errorFromJson: errorFromJson,
+        );
       }
       return await call();
     } catch (e) {

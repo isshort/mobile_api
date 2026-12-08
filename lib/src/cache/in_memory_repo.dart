@@ -9,7 +9,7 @@ import 'package:mobile_api/src/utils/enum/cache.dart';
 /// ```
 final class InMemoryCacheRepo implements ICacheRepo {
   InMemoryCacheRepo([Map<CacheKey, String>? initial])
-      : _store = Map.of(initial ?? {});
+    : _store = Map.of(initial ?? {});
 
   final Map<CacheKey, String> _store;
 

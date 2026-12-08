@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -321,6 +322,290 @@ void main() {
       );
 
       expect(response, isA<Success<AuthResponse, GeneralError>>());
+    });
+
+    test('merges per-request headers over defaults without mutation', () async {
+      final config = _config(
+        headers: const {'X-Default': 'configured', 'X-Override': 'configured'},
+      );
+      final configuredHeaders = Map<String, String>.of(config.headers);
+      final client = MockClient((request) async {
+        expect(request.headers['X-Default'], 'configured');
+        expect(request.headers['X-Override'], 'request');
+        expect(request.headers['X-Request'], 'request-only');
+        expect(request.headers[HttpHeadersConst.marketplace], 'ml');
+        return http.Response(jsonEncode({'value': true}), 200);
+      });
+      final api = IHttpImpl(apiConfig: config, httpClient: client);
+
+      final response = await api.baseMethod<Map<String, dynamic>, GeneralError>(
+        '/api/headers',
+        dataFromJson: (json) => json,
+        errorFromJson: GeneralError.fromJson,
+        requestType: RequestType.get,
+        headers: const {'X-Override': 'request', 'X-Request': 'request-only'},
+      );
+
+      expect(response, isA<Success<Map<String, dynamic>, GeneralError>>());
+      expect(config.headers, configuredHeaders);
+      expect(config.headers, isNot(contains('X-Request')));
+    });
+
+    test('sends Idempotency-Key with POST, PATCH, and DELETE', () async {
+      for (final requestType in [
+        RequestType.post,
+        RequestType.patch,
+        RequestType.delete,
+      ]) {
+        final client = MockClient((request) async {
+          expect(request.method, requestType.value);
+          expect(request.headers['Idempotency-Key'], 'operation-123');
+          return http.Response(jsonEncode({'value': true}), 200);
+        });
+        final api = IHttpImpl(apiConfig: _config(), httpClient: client);
+
+        final response = await api
+            .baseMethod<Map<String, dynamic>, GeneralError>(
+              '/api/operations',
+              dataFromJson: (json) => json,
+              errorFromJson: GeneralError.fromJson,
+              requestType: requestType,
+              body: const {'amount': 10},
+              headers: const {'Idempotency-Key': 'operation-123'},
+            );
+
+        expect(response, isA<Success<Map<String, dynamic>, GeneralError>>());
+      }
+    });
+
+    test('preserves per-request headers after a 401 refresh retry', () async {
+      var protectedCalls = 0;
+      final cache = InMemoryCacheRepo(
+        CacheKeyBundle.tokenPair(
+          access: 'expired-token',
+          refresh: 'refresh-token',
+        ),
+      );
+      final client = MockClient((request) async {
+        if (request.url.path == '/api/operations') {
+          protectedCalls++;
+          expect(request.headers['Idempotency-Key'], 'operation-401');
+          expect(request.headers['X-Override'], 'request');
+          if (protectedCalls == 1) return http.Response('', 401);
+          expect(
+            request.headers[HttpHeadersConst.authorization],
+            '${HttpHeadersConst.bearer} renewed-token',
+          );
+          return http.Response(jsonEncode({'value': true}), 200);
+        }
+
+        expect(request.url.path, '/api/accounts/refresh');
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'accessToken': 'renewed-token',
+              'refreshToken': 'renewed-refresh-token',
+            },
+          }),
+          200,
+        );
+      });
+      final api = IHttpImpl(
+        apiConfig: _config(
+          appCache: cache,
+          headers: const {'X-Override': 'configured'},
+        ),
+        httpClient: client,
+      );
+
+      final response = await api.baseMethod<Map<String, dynamic>, GeneralError>(
+        '/api/operations',
+        dataFromJson: (json) => json,
+        errorFromJson: GeneralError.fromJson,
+        requestType: RequestType.post,
+        body: const {'amount': 10},
+        headers: const {
+          'Idempotency-Key': 'operation-401',
+          'X-Override': 'request',
+        },
+      );
+
+      expect(response, isA<Success<Map<String, dynamic>, GeneralError>>());
+      expect(protectedCalls, 2);
+    });
+
+    test('DELETE sends a JSON body', () async {
+      final client = MockClient((request) async {
+        expect(request.method, 'DELETE');
+        expect(jsonDecode(request.body), {'reason': 'duplicate'});
+        expect(request.headers['Idempotency-Key'], 'delete-123');
+        return http.Response(jsonEncode({'deleted': true}), 200);
+      });
+      final api = IHttpImpl(apiConfig: _config(), httpClient: client);
+
+      final response = await api.baseMethod<Map<String, dynamic>, GeneralError>(
+        '/api/orders/1',
+        dataFromJson: (json) => json,
+        errorFromJson: GeneralError.fromJson,
+        requestType: RequestType.delete,
+        body: const {'reason': 'duplicate'},
+        headers: const {'Idempotency-Key': 'delete-123'},
+      );
+
+      expect(response, isA<Success<Map<String, dynamic>, GeneralError>>());
+    });
+
+    test('DELETE without a body remains supported', () async {
+      final client = MockClient((request) async {
+        expect(request.method, 'DELETE');
+        expect(request.body, isEmpty);
+        return http.Response('', 204);
+      });
+      final api = IHttpImpl(apiConfig: _config(), httpClient: client);
+
+      final response = await api.baseMethod<bool, GeneralError>(
+        '/api/orders/1',
+        dataFromJson: (json) => json['deleted'] as bool,
+        errorFromJson: GeneralError.fromJson,
+        requestType: RequestType.delete,
+        emptySuccessBuilder: (_) => true,
+      );
+
+      expect((response as Success<bool, GeneralError>).value, isTrue);
+    });
+
+    test('baseMethodType supports per-request headers', () async {
+      final client = MockClient((request) async {
+        expect(request.headers['X-Request'], 'typed');
+        return http.Response(
+          jsonEncode({
+            'data': {'value': true},
+          }),
+          200,
+        );
+      });
+      final api = IHttpImpl(apiConfig: _config(), httpClient: client);
+
+      final response = await api
+          .baseMethodType<Map<String, dynamic>, GeneralError>(
+            '/api/typed',
+            dataFromJson: (json) => json,
+            errorFromJson: GeneralError.fromJson,
+            requestType: RequestType.get,
+            headers: const {'X-Request': 'typed'},
+          );
+
+      expect(response, isA<Success<Map<String, dynamic>, GeneralError>>());
+    });
+
+    test('multipart preserves headers, fields, and file attachments', () async {
+      final tempDirectory = await Directory.systemTemp.createTemp(
+        'mobile_api_multipart_',
+      );
+      final file = File('${tempDirectory.path}/proof.jpg');
+      await file.writeAsString('image-content');
+      addTearDown(() => tempDirectory.delete(recursive: true));
+
+      final client = MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.headers['X-Request'], 'multipart');
+        expect(request.headers[HttpHeadersConst.marketplace], 'ml');
+        expect(
+          request.headers['content-type'],
+          startsWith('multipart/form-data'),
+        );
+        expect(request.body, contains('name="description"'));
+        expect(request.body, contains('delivery proof'));
+        expect(request.body, contains('filename="proof.jpg"'));
+        expect(request.body, contains('image-content'));
+        return http.Response(jsonEncode({'uploaded': true}), 201);
+      });
+      final api = IHttpImpl(apiConfig: _config(), httpClient: client);
+
+      final response = await api.multipart<Map<String, dynamic>, GeneralError>(
+        '/api/uploads',
+        successFromJson: (json) => json,
+        errorFromJson: GeneralError.fromJson,
+        body: const {'description': 'delivery proof'},
+        files: {'proof': file.path},
+        headers: const {'X-Request': 'multipart'},
+      );
+
+      expect(response, isA<Success<Map<String, dynamic>, GeneralError>>());
+      expect(
+        (response as Success<Map<String, dynamic>, GeneralError>).statusCode,
+        201,
+      );
+    });
+
+    test('baseMethodJson decodes a top-level object', () async {
+      final client = MockClient(
+        (_) async => http.Response(jsonEncode({'name': 'object'}), 200),
+      );
+      final api = IHttpImpl(apiConfig: _config(), httpClient: client);
+
+      final response = await api
+          .baseMethodJson<Map<String, dynamic>, GeneralError>(
+            '/api/object',
+            dataFromJson: (json) => json as Map<String, dynamic>,
+            errorFromJson: GeneralError.fromJson,
+            requestType: RequestType.get,
+          );
+
+      expect((response as Success<Map<String, dynamic>, GeneralError>).value, {
+        'name': 'object',
+      });
+    });
+
+    test('baseMethodJson decodes a top-level array', () async {
+      final client = MockClient(
+        (_) async => http.Response(jsonEncode(['one', 'two']), 200),
+      );
+      final api = IHttpImpl(apiConfig: _config(), httpClient: client);
+
+      final response = await api.baseMethodJson<List<String>, GeneralError>(
+        '/api/array',
+        dataFromJson: (json) => List<String>.from(json! as List<Object?>),
+        errorFromJson: GeneralError.fromJson,
+        requestType: RequestType.get,
+      );
+
+      expect((response as Success<List<String>, GeneralError>).value, [
+        'one',
+        'two',
+      ]);
+    });
+
+    test('baseMethodJson decodes a top-level scalar', () async {
+      final client = MockClient((_) async => http.Response('42', 200));
+      final api = IHttpImpl(apiConfig: _config(), httpClient: client);
+
+      final response = await api.baseMethodJson<int, GeneralError>(
+        '/api/scalar',
+        dataFromJson: (json) => (json! as num).toInt(),
+        errorFromJson: GeneralError.fromJson,
+        requestType: RequestType.get,
+      );
+
+      expect((response as Success<int, GeneralError>).value, 42);
+    });
+
+    test('empty 200, 201, and 204 use emptySuccessBuilder', () async {
+      for (final statusCode in [200, 201, 204]) {
+        final client = MockClient((_) async => http.Response('', statusCode));
+        final api = IHttpImpl(apiConfig: _config(), httpClient: client);
+
+        final response = await api.baseMethodJson<int, GeneralError>(
+          '/api/empty/$statusCode',
+          dataFromJson: (_) => fail('decoder must not run for an empty body'),
+          errorFromJson: GeneralError.fromJson,
+          requestType: RequestType.post,
+          emptySuccessBuilder: (receivedStatus) => receivedStatus,
+        );
+
+        expect((response as Success<int, GeneralError>).value, statusCode);
+        expect(response.statusCode, statusCode);
+      }
     });
 
     test('refresh supports custom token subclasses and payloads', () async {

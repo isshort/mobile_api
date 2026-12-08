@@ -47,20 +47,12 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
     BaseResponse? res,
     dynamic retryCount,
   ) async {
-    req.headers.addAll(_apiConfig.headers);
     final token = await updateRefreshToken();
     if (token != null && token.accessToken.isNotEmpty) {
       req.headers[HttpHeadersConst.authorization] =
           '${HttpHeadersConst.bearer} ${token.accessToken}';
     } else {
       req.headers.remove(HttpHeadersConst.authorization);
-    }
-    final versionCode = await _apiConfig.appCache?.read(
-      CoreCacheKey.appVersion,
-    );
-    final userAgent = _apiConfig.headers[HttpHeadersConst.userAgent] ?? '';
-    if (userAgent.isNotEmpty && versionCode != null && versionCode.isNotEmpty) {
-      req.headers[HttpHeadersConst.userAgent] = '$userAgent:$versionCode';
     }
 
     return;
@@ -97,6 +89,7 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
     MapParam? params,
     String? query,
     Map<String, dynamic>? body,
+    Map<String, String>? headers,
   }) async {
     return handleNetworkCall(() async {
       final response = await _customHttpRequest(
@@ -105,8 +98,39 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
         headerParams: params,
         query: query,
         body: body,
+        headers: headers,
       );
       return customHttpResponse<S, E>(
+        dataFromJson,
+        errorFromJson,
+        response,
+        emptySuccessBuilder: emptySuccessBuilder,
+      );
+    }, errorFromJson);
+  }
+
+  @override
+  Future<Result<S, E>> baseMethodJson<S, E extends Exception>(
+    String path, {
+    required JsonValueDecoder<S> dataFromJson,
+    required ErrorFromJson<E> errorFromJson,
+    required RequestType requestType,
+    EmptySuccessBuilder<S>? emptySuccessBuilder,
+    MapParam? params,
+    String? query,
+    Map<String, dynamic>? body,
+    Map<String, String>? headers,
+  }) async {
+    return handleNetworkCall(() async {
+      final response = await _customHttpRequest(
+        path,
+        requestType: requestType,
+        headerParams: params,
+        query: query,
+        body: body,
+        headers: headers,
+      );
+      return _customJsonResponse<S, E>(
         dataFromJson,
         errorFromJson,
         response,
@@ -125,6 +149,7 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
     MapParam? params,
     String? query,
     Map<String, dynamic>? body,
+    Map<String, String>? headers,
   }) async {
     return handleNetworkCall(() async {
       final response = await _customHttpRequest(
@@ -133,6 +158,7 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
         headerParams: params,
         query: query,
         body: body,
+        headers: headers,
       );
       return customHttpResponseType<S, E>(
         dataFromJson: dataFromJson,
@@ -153,6 +179,7 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
     Map<String, String>? files,
     Map<String, dynamic>? params,
     RequestType? httpMethod,
+    Map<String, String>? headers,
   }) async {
     final uri = _buildUri(path, params: params);
     final request = await _createMultipartRequest(
@@ -160,6 +187,7 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
       uri,
 
       fields: body,
+      headers: headers,
       files: files != null
           ? {
               for (final entry in files.entries)
@@ -174,7 +202,7 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
             }
           : null,
     );
-    final response = await request.send();
+    final response = await _client.send(request);
 
     final responseBody = await http.Response.fromStream(response);
     if (_isSuccessStatus(responseBody.statusCode)) {
@@ -199,9 +227,10 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
     Uri uri, {
     Map<String, String>? fields,
     Map<String, MultipartFile>? files,
+    Map<String, String>? headers,
   }) async {
     final request = MultipartRequest(method, uri)
-      ..headers.addAll(await defaultHeaders());
+      ..headers.addAll(await _requestHeaders(headers));
     if (fields != null) request.fields.addAll(fields);
     if (files != null) request.files.addAll(files.values);
     return request;
@@ -213,35 +242,42 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
     Map<String, dynamic>? headerParams,
     Map<String, dynamic>? body,
     String? query,
+    Map<String, String>? headers,
   }) async {
+    final requestHeaders = await _requestHeaders(headers);
     final request = switch (requestType) {
       RequestType.get => _client.get(
         _buildUri(path, params: headerParams, query: query),
-        headers: await defaultHeaders(),
+        headers: requestHeaders,
       ),
       RequestType.post => _client.post(
         _buildUri(path, params: headerParams, query: query),
-        headers: await defaultHeaders(),
+        headers: requestHeaders,
         body: jsonEncode(body),
       ),
       RequestType.put => _client.put(
         _buildUri(path, params: headerParams, query: query),
-        headers: await defaultHeaders(),
+        headers: requestHeaders,
         body: jsonEncode(body),
       ),
       RequestType.patch => _client.patch(
         _buildUri(path, params: headerParams, query: query),
-        headers: await defaultHeaders(),
+        headers: requestHeaders,
         body: jsonEncode(body),
       ),
       RequestType.delete => _client.delete(
         _buildUri(path, params: headerParams, query: query),
-        headers: await defaultHeaders(),
+        headers: requestHeaders,
+        body: body == null ? null : jsonEncode(body),
       ),
     };
 
     return request.timeout(DurationEnum.medium.duration);
   }
+
+  Future<Map<String, String>> _requestHeaders(
+    Map<String, String>? headers,
+  ) async => {...await defaultHeaders(), ...?headers};
 
   Result<T, E> customHttpResponseType<T, E extends Exception>({
     required FromJsonFun<T> dataFromJson,
@@ -277,6 +313,25 @@ final class IHttpImpl<TokenType extends IBOAuth2Token> extends IHttp
       }
       return Success<T, E>(
         dataFromJson(CustomJsonDecoder.toJsonData(response.body)),
+        statusCode: response.statusCode,
+      );
+    }
+    addLogger(response.errorFullMessageHttp);
+    return _failureResponse(response, exception);
+  }
+
+  Result<T, E> _customJsonResponse<T, E extends Exception>(
+    JsonValueDecoder<T> dataFromJson,
+    ErrorFromJson<E> exception,
+    http.Response response, {
+    EmptySuccessBuilder<T>? emptySuccessBuilder,
+  }) {
+    if (_isSuccessStatus(response.statusCode)) {
+      if (response.body.isEmpty) {
+        return _emptySuccessResponse(response, exception, emptySuccessBuilder);
+      }
+      return Success<T, E>(
+        dataFromJson(CustomJsonDecoder.decode(response.body)),
         statusCode: response.statusCode,
       );
     }

@@ -40,14 +40,20 @@ final class IGraphQlImpl<TokenType extends IBOAuth2Token> extends IGraphQl
     _client = GraphQLClient(
       link: Link.from([_freshLink, _httpLink()]),
       cache: GraphQLCache(),
+      queryRequestTimeout: DurationEnum.medium.duration,
     );
   }
 
-  QueryOptions<Object?> _queryOptions(String path, {MapParam? params}) {
+  QueryOptions<Object?> _queryOptions(
+    String path, {
+    MapParam? params,
+    DurationEnum? timeout,
+  }) {
     return QueryOptions(
       document: gql(path),
       variables: params ?? <String, String>{},
       fetchPolicy: FetchPolicy.noCache,
+      queryRequestTimeout: timeout?.duration,
     );
   }
 
@@ -81,7 +87,7 @@ final class IGraphQlImpl<TokenType extends IBOAuth2Token> extends IGraphQl
     DurationEnum? timeout,
   }) {
     return _client
-        .query(_queryOptions(path, params: variables))
+        .query(_queryOptions(path, params: variables, timeout: timeout))
         .timeout(timeout?.duration ?? DurationEnum.medium.duration);
   }
 

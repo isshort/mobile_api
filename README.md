@@ -17,7 +17,7 @@ Add the package to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  mobile_api: ^0.0.9+16
+  mobile_api: ^0.0.12+19
 ```
 
 Import it:
@@ -115,6 +115,34 @@ switch (result) {
 }
 ```
 
+Repositories can pass operation-specific headers directly without creating a
+wrapper API client:
+
+```dart
+final result = await httpApi.baseMethod<OrderResponse, DefaultErrorResponse>(
+  '/api/orders',
+  requestType: RequestType.post,
+  dataFromJson: OrderResponse.fromJson,
+  errorFromJson: DefaultErrorResponse.fromJson,
+  body: order.toJson(),
+  headers: {'Idempotency-Key': operationId},
+);
+```
+
+Use `baseMethodJson` when a successful response can be a top-level JSON array
+or scalar. The decoder receives the complete decoded JSON value:
+
+```dart
+final result = await httpApi.baseMethodJson<List<UserResponse>, DefaultErrorResponse>(
+  '/api/users',
+  requestType: RequestType.get,
+  dataFromJson: (json) => (json as List<Object?>)
+      .map((item) => UserResponse.fromJson(item as Map<String, dynamic>))
+      .toList(),
+  errorFromJson: DefaultErrorResponse.fromJson,
+);
+```
+
 For endpoints that return `204 No Content` or another successful empty body,
 provide an `emptySuccessBuilder` so the typed result can still be a success:
 
@@ -149,6 +177,20 @@ query users {
   field: 'users',
   dataFromJson: UserResponse.fromJson,
   errorFromJson: DefaultErrorResponse.fromJson,
+);
+```
+
+GraphQL reads use a **60-second default timeout**. The underlying client honors
+the same deadline, including raw `simpleQuery` requests. Use the existing
+`detail` timeout parameter to select a different deadline:
+
+```dart
+final result = await graphQlApi.detail<UserResponse, DefaultErrorResponse>(
+  path: 'query CurrentUser { me { id } }',
+  field: 'me',
+  dataFromJson: UserResponse.fromJson,
+  errorFromJson: DefaultErrorResponse.fromJson,
+  timeout: DurationEnum.short, // 30 seconds
 );
 ```
 

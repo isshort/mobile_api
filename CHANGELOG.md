@@ -1,3 +1,17 @@
+## 0.0.12+19
+
+- Fixed GraphQL requests timing out after five seconds despite the helpers' 60-second default deadline.
+- Forwarded explicit detail timeouts to the underlying GraphQL query as well as the helper deadline.
+- Awaited network-precheck failure results inside the existing error-handling blocks.
+- Added regression coverage for delayed responses across all GraphQL read helpers, default/explicit deadlines, and preservation of authentication, headers and variables.
+
+## 0.0.11+18
+
+- Added per-request headers to typed REST and multipart requests, preserving them across token refresh retries.
+- Added JSON request bodies for DELETE requests while keeping bodyless DELETE support.
+- Added `baseMethodJson` and `JsonValueDecoder<T>` for typed top-level JSON objects, arrays, and scalar values.
+- Routed multipart requests through the configured HTTP client for injectable testing and refresh retries.
+
 ## 0.0.10+17
 
 - Added `CursorPage<T>` for reusable GraphQL cursor pagination payloads.

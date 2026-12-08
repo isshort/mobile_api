@@ -19,6 +19,20 @@ abstract class IHttp {
     MapParam? params,
     String? query,
     Map<String, dynamic>? body,
+    Map<String, String>? headers,
+  });
+
+  /// Sends a typed REST request and decodes any valid top-level JSON value.
+  Future<Result<S, E>> baseMethodJson<S, E extends Exception>(
+    String path, {
+    required JsonValueDecoder<S> dataFromJson,
+    required ErrorFromJson<E> errorFromJson,
+    required RequestType requestType,
+    EmptySuccessBuilder<S>? emptySuccessBuilder,
+    MapParam? params,
+    String? query,
+    Map<String, dynamic>? body,
+    Map<String, String>? headers,
   });
 
   /// Sends a typed REST request and decodes a nested response field.
@@ -31,6 +45,7 @@ abstract class IHttp {
     MapParam? params,
     String? query,
     Map<String, dynamic>? body,
+    Map<String, String>? headers,
   });
 
   /// Sends a multipart/form-data request with optional file paths.
@@ -43,5 +58,6 @@ abstract class IHttp {
     Map<String, String>? files,
     Map<String, dynamic>? params,
     RequestType? httpMethod,
+    Map<String, String>? headers,
   });
 }
